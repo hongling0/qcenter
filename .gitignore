@@ -1,0 +1,19 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 本地环境与密钥（只提交 .env.example）
+.env
+.env.*
+!.env.example
+
+# 运行时数据（memory 驱动落盘、日志、覆盖率）
+.data/
+*.log
+coverage/
+
+# 本地工具 / 系统文件（.workbuddy 内含 Agent API Key，切勿提交）
+.workbuddy/
+.DS_Store
+Thumbs.db
