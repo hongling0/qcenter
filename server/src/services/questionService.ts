@@ -74,9 +74,6 @@ export async function createQuestion(store: Store, principal: Principal, input: 
       supersededBy: null,
       completedAt: null,
       completedBy: null,
-      acceptedAt: null,
-      acceptedBy: null,
-      acceptedNote: null,
       endedAt: null,
       closeReason: null,
       deletedAt: null,
@@ -512,15 +509,12 @@ export async function reopenQuestion(
     }
 
     if (previous.endedAt) {
-      if (previous.closeReason === 'accepted') {
-        throw errors.stateConflict('任务已认可关闭，不可重开');
-      }
       const resumed = await tx.setQuestionEnded(
         previous.id, previous.tenantId, null, previous.version,
       );
       if (!resumed) throw errors.stateConflict('重开任务状态冲突，请重试');
       const cleared = await tx.updateQuestion(previous.id, previous.tenantId, {
-        closeReason: null, acceptedAt: null, acceptedBy: null, acceptedNote: null,
+        closeReason: null,
       }) ?? resumed;
 
       let current = await tx.getCurrentAssignment(previous.id, previous.tenantId);
@@ -588,9 +582,6 @@ export async function reopenQuestion(
       supersededBy: null,
       completedAt: null,
       completedBy: null,
-      acceptedAt: null,
-      acceptedBy: null,
-      acceptedNote: null,
       endedAt: null,
       closeReason: null,
       deletedAt: null,
@@ -812,9 +803,7 @@ export async function postQuestionMessage(
     }
     // 聊天始终可用，只有「结束」才关闭
     if (question.endedAt) {
-      throw errors.stateConflict(question.closeReason === 'accepted'
-        ? '任务已认可关闭，不可继续发送消息'
-        : '任务已结束，请先重开');
+      throw errors.stateConflict('任务已结束，请先重开');
     }
     const assignee = current ? await tx.getPrincipal(current.principalId) : null;
     const messageId = uuid();
@@ -933,7 +922,7 @@ export async function completeAssignmentByExecutor(
     const question = await tx.getQuestion(assignment.questionId, principal.tenantId);
     if (!question || question.deletedAt) throw errors.notFound('问题不存在');
     if (question.endedAt) {
-      throw errors.stateConflict(question.closeReason === 'accepted' ? '任务已认可关闭' : '任务已结束，请先重开');
+      throw errors.stateConflict('任务已结束，请先重开');
     }
     if (question.status === 'completed') {
       return {
@@ -1028,9 +1017,7 @@ export async function reaskQuestion(
       throw errors.permissionDenied('只有发布者或管理员可以重新提问');
     }
     if (question.endedAt) {
-      throw errors.stateConflict(question.closeReason === 'accepted'
-        ? '任务已认可关闭，不可重新提问'
-        : '任务已结束，请先重开');
+      throw errors.stateConflict('任务已结束，请先重开');
     }
     if (question.status !== 'completed') {
       throw errors.stateConflict('只有已完成的任务可以重新提问');
@@ -1174,87 +1161,8 @@ export async function reaskQuestion(
   return { ...result.value, replayed: result.replayed };
 }
 
-export interface AcceptQuestionInput {
-  questionId: string;
-  note?: string;
-  idempotencyKey: string;
-  traceId: string | null;
-  credential?: CredentialKind;
-}
 
-/** 发布者认可关闭（T15）：仅已完成且未结束的任务可认可关闭，写 ended_at 且 closeReason=accepted（终态） */
-export async function acceptQuestion(
-  store: Store, principal: Principal, input: AcceptQuestionInput,
-) {
-  const result = await store.transaction((tx) => runIdempotent(tx, {
-    tenantId: principal.tenantId,
-    principalId: principal.id,
-    operation: 'acceptQuestion',
-    key: input.idempotencyKey,
-  }, input, async (tx) => {
-    const actorType = actorTypeOf(input);
-    requireScope(principal, SCOPES.questionsManage, '仅发布者或管理员可认可关闭任务');
-    const question = await tx.getQuestion(input.questionId, principal.tenantId);
-    if (!question || question.deletedAt) throw errors.notFound('问题不存在');
-    if (question.createdBy !== principal.id && !hasScope(principal, SCOPES.questionsAdmin)) {
-      throw errors.permissionDenied('只有发布者或管理员可以认可关闭任务');
-    }
-    if (question.endedAt) {
-      if (question.closeReason === 'accepted') return { question, alreadyAccepted: true };
-      throw errors.stateConflict('任务已结束');
-    }
-    if (question.status !== 'completed') throw errors.stateConflict('只有已完成的任务可以认可关闭');
-    if (question.supersededBy) throw errors.stateConflict('该任务已被新任务替代，无法认可关闭');
-
-    const now = new Date();
-    const note = input.note?.trim() || null;
-    const updated = await tx.acceptQuestion(question.id, question.tenantId, {
-      endedAt: now,
-      acceptedAt: now,
-      acceptedBy: principal.id,
-      acceptedNote: note,
-      closeReason: 'accepted',
-    }, question.version);
-    if (!updated) throw errors.stateConflict('认可关闭状态冲突，请重试');
-
-    const current = await tx.getCurrentAssignment(question.id, question.tenantId);
-    if (current && (current.executionStatus !== 'done' || current.leaseToken || current.leaseOwner)) {
-      await tx.updateAssignment(current.id, {
-        executionStatus: 'done',
-        leaseOwner: null,
-        leaseToken: null,
-        leaseUntil: null,
-        fencingToken: current.fencingToken + 1,
-        releasedAt: now,
-      });
-    }
-
-    await emitEvent(tx, {
-      tenantId: question.tenantId,
-      eventType: 'question.accepted',
-      aggregateId: question.id,
-      version: updated.version,
-      principalId: principal.id,
-      traceId: input.traceId,
-      actorType,
-      action: 'accept_question',
-      payload: {
-        questionId: question.id,
-        acceptedBy: principal.id,
-        acceptedByName: principal.name,
-        acceptedAt: now,
-        closeReason: 'accepted',
-        ...(note ? { note } : {}),
-        inboxFor: question.createdBy,
-        text: `发布者已认可并关闭任务：${question.snapshot.title}${note ? `（${note}）` : ''}`,
-      },
-    });
-    return { question: updated, alreadyAccepted: false };
-  }));
-  return { ...result.value, replayed: result.replayed };
-}
-
-export type PublisherTaskState = 'pending_accept' | 'accepted' | 'in_progress' | 'closed' | 'all';
+export type PublisherTaskState = 'completed' | 'in_progress' | 'closed' | 'all';
 export type PublisherTaskSort = 'updated' | 'created';
 
 export interface PublisherTasksQuery {
@@ -1284,10 +1192,6 @@ export interface PublisherTaskItem {
   completedAt: Date | null;
   completedBy: string | null;
   completedByName: string | null;
-  acceptedAt: Date | null;
-  acceptedBy: string | null;
-  acceptedByName: string | null;
-  acceptedNote: string | null;
   endedAt: Date | null;
   closeReason: Question['closeReason'];
   messageCount: number;
@@ -1334,7 +1238,7 @@ function decodePublisherCursor(sort: PublisherTaskSort, cursor: string): Array<s
   }
 }
 
-/** 发布者任务列表：仅返回当前账号发布的任务，可按待认可/已认可关闭/进行中/已关闭过滤 */
+/** 发布者任务列表：仅返回当前账号发布的任务，可按已完成/进行中/已结束/全部过滤 */
 export async function listPublisherTasks(
   store: Store, principal: Principal, query: PublisherTasksQuery,
 ) {
@@ -1383,10 +1287,6 @@ export async function listPublisherTasks(
         completedAt: q.completedAt,
         completedBy: q.completedBy,
         completedByName: q.completedBy ? principals.get(q.completedBy)?.name ?? null : null,
-        acceptedAt: q.acceptedAt,
-        acceptedBy: q.acceptedBy,
-        acceptedByName: q.acceptedBy ? principals.get(q.acceptedBy)?.name ?? null : null,
-        acceptedNote: q.acceptedNote,
         endedAt: q.endedAt,
         closeReason: q.closeReason,
         messageCount: st?.messageCount ?? 0,
@@ -1397,10 +1297,8 @@ export async function listPublisherTasks(
     });
 
     const filtered = all.filter((item) => {
-      if (query.state === 'pending_accept') {
+      if (query.state === 'completed') {
         if (item.status !== 'completed' || item.endedAt) return false;
-      } else if (query.state === 'accepted') {
-        if (item.status !== 'completed' || !item.endedAt || item.closeReason !== 'accepted') return false;
       } else if (query.state === 'in_progress') {
         if (item.endedAt || !['draft', 'assigned', 'validating', 'needs_clarification'].includes(item.status)) return false;
       } else if (query.state === 'closed') {

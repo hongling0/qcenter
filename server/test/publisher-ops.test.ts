@@ -105,10 +105,10 @@ async function completeByExecutor(base: string, apiKey: string, assignmentId: st
   });
 }
 
-describe('发布者操作接口：执行者完成 / 查看 / 重新提问 / 认可关闭', () => {
-  it('执行者完成后进入待认可，发布者可查看列表与 chat 记录并认可关闭', async () => {
+describe('发布者操作接口：执行者完成 / 查看 / 重新提问（不含认可关闭）', () => {
+  it('执行者完成后发布者可查看列表与 chat 记录；不提供认可关闭接口', async () => {
     const { base, demo } = await start();
-    const { questionId, assignmentId } = await createTask(base, demo.humanToken, '发布者闭环-认可', 'pub-create-1', demo.agentId);
+    const { questionId, assignmentId } = await createTask(base, demo.humanToken, '发布者闭环-已完成', 'pub-create-1', demo.agentId);
 
     // 未提交过任何回复时，执行者不能直接标记完成
     const beforeReply = await completeByExecutor(base, demo.agentApiKey, assignmentId, 'pub-complete-early');
@@ -151,12 +151,12 @@ describe('发布者操作接口：执行者完成 / 查看 / 重新提问 / 认�
     const stale = await replyTask(base, demo.agentApiKey, assignmentId, 'pub-reply-stale', lease);
     expect(stale.status).toBe(409);
 
-    // 发布者待认可列表可见
-    const pending = await json(base, '/api/publisher/tasks?state=pending_accept', { headers: headers(demo.humanToken) });
-    expect(pending.status).toBe(200);
-    const item = pending.body.data.items.find((x: any) => x.id === questionId);
+    // 发布者已完成列表可见
+    const completedList = await json(base, '/api/publisher/tasks?state=completed', { headers: headers(demo.humanToken) });
+    expect(completedList.status).toBe(200);
+    const item = completedList.body.data.items.find((x: any) => x.id === questionId);
     expect(item).toBeTruthy();
-    expect(item.title).toBe('发布者闭环-认可');
+    expect(item.title).toBe('发布者闭环-已完成');
     expect(item.completedBy).toBe(demo.agentId);
     expect(item.completedByName).toBe('workbuddy-agent');
     expect(item.messageCount).toBeGreaterThan(0);
@@ -177,80 +177,49 @@ describe('发布者操作接口：执行者完成 / 查看 / 重新提问 / 认�
     expect(transcript.body.data.conclusion).toBeTruthy();
     expect(transcript.body.data.page.hasMore).toBe(false);
 
-    // 非发布者（执行者 Agent）不能认可关闭
-    const acceptByAgent = await json(base, `/api/publisher/tasks/${questionId}/accept`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-API-Key': demo.agentApiKey, 'Idempotency-Key': 'pub-accept-agent' },
-      body: '{}',
-    });
-    expect(acceptByAgent.status).toBe(403);
-
-    // 发布者认可关闭（带备注）
-    const accepted = await json(base, `/api/publisher/tasks/${questionId}/accept`, {
+    // 「认可关闭」能力已按要求移除：接口不存在（路由未注册 → 404）
+    const acceptRes = await fetch(`${base}/api/publisher/tasks/${questionId}/accept`, {
       method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'pub-accept-1' }),
       body: JSON.stringify({ note: '结果满意' }),
     });
-    expect(accepted.status).toBe(200);
-    expect(accepted.body.data.alreadyAccepted).toBe(false);
-    expect(accepted.body.data.question.endedAt).toBeTruthy();
-    expect(accepted.body.data.question.closeReason).toBe('accepted');
-    expect(accepted.body.data.question.acceptedAt).toBeTruthy();
-    expect(accepted.body.data.question.acceptedBy).toBe(demo.humanId);
-    expect(accepted.body.data.question.acceptedNote).toBe('结果满意');
+    expect(acceptRes.status).toBe(404);
 
-    // 重复认可幂等
-    const acceptAgain = await json(base, `/api/publisher/tasks/${questionId}/accept`, {
-      method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'pub-accept-2' }),
-      body: '{}',
+    // 已完成任务可沿用原有「结束」进入已结束（close_reason=manual_end），并从 completed 列表移到 closed
+    const ended = await json(base, `/api/questions/${questionId}/end`, {
+      method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'pub-end-1' }), body: '{}',
     });
-    expect(acceptAgain.status).toBe(200);
-    expect(acceptAgain.body.data.alreadyAccepted).toBe(true);
+    expect(ended.status).toBe(200);
+    expect(ended.body.data.question.closeReason).toBe('manual_end');
+    const completedAfter = await json(base, '/api/publisher/tasks?state=completed', { headers: headers(demo.humanToken) });
+    expect(completedAfter.body.data.items.some((x: any) => x.id === questionId)).toBe(false);
+    const closedList = await json(base, '/api/publisher/tasks?state=closed', { headers: headers(demo.humanToken) });
+    const closedItem = closedList.body.data.items.find((x: any) => x.id === questionId);
+    expect(closedItem).toBeTruthy();
+    expect(closedItem.closeReason).toBe('manual_end');
 
-    // 列表：不再在待认可中，出现在已认可关闭中
-    const pendingAfter = await json(base, '/api/publisher/tasks?state=pending_accept', { headers: headers(demo.humanToken) });
-    expect(pendingAfter.body.data.items.some((x: any) => x.id === questionId)).toBe(false);
-    const acceptedList = await json(base, '/api/publisher/tasks?state=accepted', { headers: headers(demo.humanToken) });
-    const acceptedItem = acceptedList.body.data.items.find((x: any) => x.id === questionId);
-    expect(acceptedItem).toBeTruthy();
-    expect(acceptedItem.closeReason).toBe('accepted');
-    expect(acceptedItem.acceptedNote).toBe('结果满意');
-
-    // 认可关闭为终态：不可重开、不可重新提问、不可继续发消息
-    const reopen = await json(base, `/api/questions/${questionId}/reopen`, {
-      method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'pub-reopen-accepted' }), body: '{}',
-    });
-    expect(reopen.status).toBe(409);
+    // 结束后不可重新提问，重开后恢复
     const reaskClosed = await json(base, `/api/publisher/tasks/${questionId}/reask`, {
-      method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'pub-reask-closed' }),
+      method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'pub-reask-ended' }),
       body: JSON.stringify({ text: '还能继续吗' }),
     });
     expect(reaskClosed.status).toBe(409);
-    const msgClosed = await json(base, `/api/questions/${questionId}/messages`, {
-      method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'pub-msg-closed' }),
-      body: JSON.stringify({ text: '还能继续吗' }),
+    const reopened = await json(base, `/api/questions/${questionId}/reopen`, {
+      method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'pub-reopen-ended' }), body: '{}',
     });
-    expect(msgClosed.status).toBe(409);
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.data.question.closeReason).toBeNull();
   });
 
-  it('认可的守卫：仅已完成且未结束可认可；手动结束的任务认可返回 409', async () => {
+  it('发布者接口守卫：非发布者不可操作他人任务；手动结束可重开；执行者完成并发仅一次生效', async () => {
     const { base, store, demo } = await start();
-    const { questionId, assignmentId } = await createTask(base, demo.humanToken, '认可守卫', 'guard-create-1', demo.agentId);
+    const { questionId, assignmentId } = await createTask(base, demo.humanToken, '发布者守卫', 'guard-create-1', demo.agentId);
 
-    // 进行中不可认可
-    const early = await json(base, `/api/publisher/tasks/${questionId}/accept`, {
-      method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'guard-accept-early' }), body: '{}',
-    });
-    expect(early.status).toBe(409);
-
-    // 手动结束（非认可）后：不可认可，但可重开
+    // 手动结束 → close_reason=manual_end，可重开
     const ended = await json(base, `/api/questions/${questionId}/end`, {
       method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'guard-end-1' }), body: '{}',
     });
     expect(ended.status).toBe(200);
     expect(ended.body.data.question.closeReason).toBe('manual_end');
-    const acceptEnded = await json(base, `/api/publisher/tasks/${questionId}/accept`, {
-      method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'guard-accept-ended' }), body: '{}',
-    });
-    expect(acceptEnded.status).toBe(409);
     const reopened = await json(base, `/api/questions/${questionId}/reopen`, {
       method: 'POST', headers: headers(demo.humanToken, { 'Idempotency-Key': 'guard-reopen' }), body: '{}',
     });
@@ -259,10 +228,11 @@ describe('发布者操作接口：执行者完成 / 查看 / 重新提问 / 认�
 
     // 非发布者不能操作他人任务：同租户另一发布者（无 questions:admin）→ 403；chat 记录按 404 隐藏
     const otherPub = await createPublisherInTenant(store, '另一发布者');
-    const otherAccept = await json(base, `/api/publisher/tasks/${questionId}/accept`, {
-      method: 'POST', headers: headers(otherPub.token, { 'Idempotency-Key': 'guard-accept-other' }), body: '{}',
+    const otherReask = await json(base, `/api/publisher/tasks/${questionId}/reask`, {
+      method: 'POST', headers: headers(otherPub.token, { 'Idempotency-Key': 'guard-reask-other' }),
+      body: JSON.stringify({ text: '别人能重新提问吗' }),
     });
-    expect(otherAccept.status).toBe(403);
+    expect(otherReask.status).toBe(403);
     const otherTranscript = await json(base, `/api/publisher/tasks/${questionId}/transcript`, {
       headers: headers(otherPub.token),
     });
@@ -414,7 +384,7 @@ describe('发布者操作接口：执行者完成 / 查看 / 重新提问 / 认�
     // 进行中状态过滤：这三个任务都是 assigned
     const inProgress = await json(base, '/api/publisher/tasks?state=in_progress', { headers: headers(demo.humanToken) });
     expect(inProgress.body.data.items.map((x: any) => x.id)).toEqual(expect.arrayContaining([q1.questionId, q2.questionId, q3.questionId]));
-    const acceptedList = await json(base, '/api/publisher/tasks?state=accepted', { headers: headers(demo.humanToken) });
-    expect(acceptedList.body.data.items.length).toBe(0);
+    const completedList = await json(base, '/api/publisher/tasks?state=completed', { headers: headers(demo.humanToken) });
+    expect(completedList.body.data.items.length).toBe(0);
   });
 });

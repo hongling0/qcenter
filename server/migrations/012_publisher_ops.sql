@@ -1,10 +1,7 @@
--- 发布者操作接口：完成/认可元数据与发布者查询索引
+-- 发布者操作接口：完成元数据与发布者查询索引
 ALTER TABLE questions
   ADD COLUMN IF NOT EXISTS completed_at timestamptz,
   ADD COLUMN IF NOT EXISTS completed_by uuid,
-  ADD COLUMN IF NOT EXISTS accepted_at timestamptz,
-  ADD COLUMN IF NOT EXISTS accepted_by uuid,
-  ADD COLUMN IF NOT EXISTS accepted_note text,
   ADD COLUMN IF NOT EXISTS close_reason text;
 
 -- 回填：历史已结束任务视为手动结束；历史已完成未结束任务补完成时间

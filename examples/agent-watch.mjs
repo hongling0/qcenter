@@ -57,7 +57,10 @@ async function getToken() {
   if (process.env.QC_AGENT_TOKEN) return process.env.QC_AGENT_TOKEN;
   const res = await fetch(`${BASE}/api/auth/demo`);
   const body = await res.json();
-  return body?.data?.agentToken;
+  // 演示环境任务通常直接分配给 demo-user 本人（而非其名下 Agent）：
+  // humanToken 在有 agents:manage 权限时可经 include_owned=1 同时轮询「本人 + 名下 Agent」的分配，
+  // agentToken 只能看到分配给 Agent 自身的任务，会漏掉分配给本人的任务。
+  return body?.data?.humanToken || body?.data?.agentToken;
 }
 
 async function api(token, path, { method = 'GET', body, idempotencyKey } = {}) {

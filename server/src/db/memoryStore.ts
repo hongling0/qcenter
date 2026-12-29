@@ -175,9 +175,6 @@ function snapshotToData(s: Snapshot['data']): Data {
       ...q,
       completedAt: q.completedAt ?? null,
       completedBy: q.completedBy ?? null,
-      acceptedAt: q.acceptedAt ?? null,
-      acceptedBy: q.acceptedBy ?? null,
-      acceptedNote: q.acceptedNote ?? null,
       closeReason: q.closeReason ?? (endedAt ? 'manual_end' : null),
     });
   }
@@ -206,7 +203,7 @@ const MUTATING_TX_METHODS = new Set<string>([
   'insertPrincipal', 'updatePrincipal',
   'insertAccount', 'updateAccount',
   'insertTemplateVersion',
-  'insertQuestion', 'softDeleteQuestion', 'updateQuestion', 'setQuestionEnded', 'acceptQuestion', 'casQuestionStatus',
+  'insertQuestion', 'softDeleteQuestion', 'updateQuestion', 'setQuestionEnded', 'casQuestionStatus',
   'insertAssignment', 'updateAssignment',
   'insertResponse', 'insertConclusion',
   'insertReviewTask', 'updateReviewTask',
@@ -463,23 +460,6 @@ export class MemoryStore implements Store {
         if (!q || q.tenantId !== tenantId || q.version !== expectedVersion) return null;
         const updated: Question = {
           ...q, endedAt, version: q.version + 1, updatedAt: new Date(),
-        };
-        d.questions.set(id, updated);
-        return updated;
-      },
-      async acceptQuestion(id, tenantId, meta, expectedVersion) {
-        const q = d.questions.get(id);
-        if (!q || q.tenantId !== tenantId || q.version !== expectedVersion) return null;
-        if (q.status !== 'completed' || q.endedAt) return null;
-        const updated: Question = {
-          ...q,
-          endedAt: meta.endedAt,
-          acceptedAt: meta.acceptedAt,
-          acceptedBy: meta.acceptedBy,
-          acceptedNote: meta.acceptedNote,
-          closeReason: meta.closeReason,
-          version: q.version + 1,
-          updatedAt: new Date(),
         };
         d.questions.set(id, updated);
         return updated;

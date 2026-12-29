@@ -37,9 +37,8 @@ export interface TaskCenterItem {
   assigneeId: string | null;
   assigneeName: string | null;
   endedAt: Date | null;
-  /** 结束原因：accepted 表示发布者已认可关闭 */
+  /** 结束原因：manual_end（手动结束）或 cancelled（取消） */
   closeReason: Question['closeReason'];
-  acceptedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -146,7 +145,6 @@ export async function listTaskCenter(store: Store, principal: Principal, query: 
         assigneeName: assigneeId ? principals.get(assigneeId)?.name ?? null : null,
         endedAt: q.endedAt,
         closeReason: q.closeReason,
-        acceptedAt: q.acceptedAt,
         createdAt: q.createdAt,
         updatedAt: q.updatedAt,
       };

@@ -19,7 +19,8 @@ describe('状态机转移表', () => {
     expect(canTransition('draft', 'completed')).toBe(false);
     // 发布者重新提问：已完成未结束任务原地回到进行中（T14）
     expect(canTransition('completed', 'assigned')).toBe(true);
-    expect(canTransition('completed', 'completed')).toBe(true); // T15 认可关闭（写 ended_at）
+    // 不存在 completed→completed 的自转移（认可关闭能力未提供）
+    expect(canTransition('completed', 'completed')).toBe(false);
   });
 
   it('终态不可变', () => {

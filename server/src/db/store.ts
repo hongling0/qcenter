@@ -39,24 +39,10 @@ export interface Tx {
     id: string,
     tenantId: string,
     patch: Partial<Pick<Question,
-      'supersededBy' | 'completedAt' | 'completedBy' |
-      'acceptedAt' | 'acceptedBy' | 'acceptedNote' | 'closeReason'>>,
+      'supersededBy' | 'completedAt' | 'completedBy' | 'closeReason'>>,
   ): Promise<Question | null>;
   /** 以版本号 CAS 设置/清除“结束”标记，返回新版本的问题 */
   setQuestionEnded(id: string, tenantId: string, endedAt: Date | null, expectedVersion: number): Promise<Question | null>;
-  /** 发布者认可关闭：仅当 status=completed 且 ended_at IS NULL 时按版本号 CAS 写入结束与认可信息 */
-  acceptQuestion(
-    id: string,
-    tenantId: string,
-    meta: {
-      endedAt: Date;
-      acceptedAt: Date;
-      acceptedBy: string;
-      acceptedNote: string | null;
-      closeReason: Question['closeReason'];
-    },
-    expectedVersion: number,
-  ): Promise<Question | null>;
   softDeleteQuestion(id: string, tenantId: string, at: Date): Promise<Question | null>;
   casQuestionStatus(
     id: string, tenantId: string, from: Question['status'],

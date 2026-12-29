@@ -30,8 +30,6 @@ const resetPasswordForm = reactive({ id: '', username: '', password: '' });
 const showPermissions = ref(false);
 const showReask = ref(false);
 const reaskForm = reactive({ text: '', assigneeId: '' });
-const showAccept = ref(false);
-const acceptForm = reactive({ note: '' });
 const permissionForm = reactive<{ id: string; username: string; scopes: string[] }>({
   id: '', username: '', scopes: [],
 });
@@ -277,11 +275,9 @@ const canComplete = computed(() =>
   && (isAssignee.value || isTaskAdmin.value));
 // 发布者（创建人）可把任务改为已结束 / 重开
 const canEndOrReopen = computed(() => !!q.value && (isPublisher.value || isTaskAdmin.value));
-// 已认可关闭（closeReason=accepted）为终态，不可重开
-const isAcceptedClose = computed(() => !!q.value?.endedAt && q.value?.closeReason === 'accepted');
-const canReopen = computed(() => !!q.value?.endedAt && canEndOrReopen.value && !isAcceptedClose.value);
-// 发布者（或管理员）对「已完成待认可」的任务可认可关闭 / 重新提问
-const canReviewCompleted = computed(() =>
+const canReopen = computed(() => !!q.value?.endedAt && canEndOrReopen.value);
+// 发布者（或管理员）对已完成且未结束的任务可「重新提问」
+const canReaskCompleted = computed(() =>
   !!q.value && !q.value.endedAt && q.value.status === 'completed'
   && (isPublisher.value || isTaskAdmin.value));
 // 未分配的 draft 任务可以首次分配，已分配的可改派
@@ -314,12 +310,9 @@ function statusClass(status: string) {
   return '';
 }
 
-// 列表与标题栏统一用合并状态：已完成（待认可）/ 已认可关闭 / 已结束
-function displayStatus(item: { status: string; endedAt?: string | null; closeReason?: string | null }) {
-  if (item.endedAt) {
-    if (item.closeReason === 'accepted') return { label: '已认可关闭', cls: 'ok' };
-    return { label: '已结束', cls: 'ok' };
-  }
+// 列表与标题栏统一用合并状态：已完成 / 已结束
+function displayStatus(item: { status: string; endedAt?: string | null }) {
+  if (item.endedAt) return { label: '已结束', cls: 'ok' };
   return { label: STATUS_LABEL[item.status] || item.status, cls: statusClass(item.status) };
 }
 
@@ -368,14 +361,11 @@ function isEndedItem(item: { status: string; endedAt?: string | null }) {
   return !!item.endedAt;
 }
 
-/** 统一状态符号：已完成绿色 ✓ / 已认可关闭绿色 ✓ / 已结束灰色 ■ / 进行中蓝色 ▶ / 异常橙色 ! / 未分配灰色空心圆 ○
+/** 统一状态符号：已完成绿色 ✓ / 已结束灰色 ■ / 进行中蓝色 ▶ / 异常橙色 ! / 未分配灰色空心圆 ○
  *  已结束（endedAt）与已完成（status=completed 且未结束）必须用不同符号与配色，避免混淆 */
-function statusIcon(item: { status: string; endedAt?: string | null; closeReason?: string | null }) {
+function statusIcon(item: { status: string; endedAt?: string | null }) {
   const label = displayStatus(item).label;
-  if (isEndedItem(item)) {
-    if (item.closeReason === 'accepted') return { glyph: '✓', cls: 'done', label };
-    return { glyph: '■', cls: 'ended', label };
-  }
+  if (isEndedItem(item)) return { glyph: '■', cls: 'ended', label };
   if (item.status === 'completed') return { glyph: '✓', cls: 'done', label };
   if (item.status === 'draft') return { glyph: '○', cls: 'draft', label };
   if (item.status === 'cancelled') return { glyph: '✕', cls: 'ended', label };
@@ -470,18 +460,6 @@ async function submitReask() {
   if (res) showReask.value = false;
 }
 
-function openAccept() {
-  store.error = '';
-  acceptForm.note = '';
-  showAccept.value = true;
-}
-
-async function submitAccept() {
-  if (!q.value) return;
-  const res = await store.acceptQuestion(q.value.id, acceptForm.note.trim() || undefined);
-  if (res) showAccept.value = false;
-}
-
 function assigneeName(id?: string | null, fallback?: string | null) {
   if (!id) return fallback || '未分配';
   return store.principals.find((p) => p.id === id)?.name ?? fallback ?? '未指定';
@@ -545,8 +523,8 @@ function onKeydown(e: KeyboardEvent) {
     if (showCreateAccount.value) showCreateAccount.value = false;
     if (showResetPassword.value) showResetPassword.value = false;
     if (showPermissions.value) showPermissions.value = false;
+    if (showPermissions.value) showPermissions.value = false;
     if (showReask.value) showReask.value = false;
-    if (showAccept.value) showAccept.value = false;
   }
 }
 
@@ -680,7 +658,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <p v-if="store.error && !store.showCreate && !store.showReassign && !store.showAccount && !showReask && !showAccept" class="error">{{ store.error }}</p>
+      <p v-if="store.error && !store.showCreate && !store.showReassign && !store.showAccount && !showReask" class="error">{{ store.error }}</p>
 
       <div class="account-bar">
         <div class="account-info">
@@ -708,14 +686,11 @@ onUnmounted(() => {
             {{ q.id }} · v{{ q.version }} · 发布者 {{ q.createdByName || '—' }} · 处理人 {{ assigneeName(q.assigneeId, q.assigneeName) }} · 优先级 {{ q.priority ?? 0 }}
             <span v-if="q.dueAt"> · 截止 {{ formatTime(q.dueAt) }}</span>
             <span v-if="q.completedAt"> · 完成于 {{ formatTime(q.completedAt) }}</span>
-            <span v-if="q.acceptedAt"> · 认可于 {{ formatTime(q.acceptedAt) }}<template v-if="q.acceptedNote">（{{ q.acceptedNote }}）</template></span>
           </div>
           <div class="head-actions">
             <button v-if="canComplete" class="btn primary" :disabled="store.busy" title="处理人可将进行中的任务标记为已完成"
               @click="completeTask(q.id)">完成</button>
-            <button v-if="canReviewCompleted" class="btn primary" :disabled="store.busy" title="发布者认可已完成的任务并关闭（终态）"
-              @click="openAccept">认可关闭</button>
-            <button v-if="canReviewCompleted" class="btn" :disabled="store.busy" title="发布者重新提问：任务原地回到进行中，执行者可再次处理"
+            <button v-if="canReaskCompleted" class="btn primary" :disabled="store.busy" title="发布者重新提问：任务原地回到进行中，执行者可再次处理"
               @click="openReask">重新提问</button>
             <button v-if="!q.endedAt && canEndOrReopen" class="btn" :disabled="store.busy" title="发布者可将任务改为已结束"
               @click="endTask(q.id)">结束</button>
@@ -763,7 +738,7 @@ onUnmounted(() => {
               </div>
               <p class="hint">
                 <template v-if="q.status === 'completed' && !q.endedAt">
-                  任务已完成，等待发布者「认可关闭」或「重新提问」；仍可继续发消息补充说明
+                  任务已完成，发布者可「重新提问」让任务回到进行中；仍可继续发消息补充说明
                 </template>
                 <template v-else>
                   聊天随时可用，只有点右上角「结束」才会关闭聊天<template v-if="isActive">；{{ isAgentTask ? `${assignee?.name || 'Agent'} 收到后会领取执行并回复` : '可随时切换到任务中心查看全部任务' }}</template>
@@ -772,8 +747,7 @@ onUnmounted(() => {
             </div>
           </template>
           <div v-else class="done-bar">
-            <span v-if="isAcceptedClose" class="meta">该任务已由发布者认可关闭（终态），聊天已归档；如需继续请新建任务</span>
-            <span v-else class="meta">该任务已结束，聊天已关闭；点击右上角「重开」可继续</span>
+            <span class="meta">该任务已结束，聊天已关闭；点击右上角「重开」可继续</span>
           </div>
         </footer>
       </template>
@@ -1047,27 +1021,6 @@ onUnmounted(() => {
           <div class="modal-foot">
             <button class="btn" type="button" @click="showReask = false">取消</button>
             <button class="btn primary" :disabled="store.busy || !reaskForm.text.trim()" type="submit">重新提问</button>
-          </div>
-        </form>
-      </div>
-    </div>
-
-    <div v-if="showAccept" class="modal-backdrop" @click.self="showAccept = false">
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="accept-title">
-        <div class="modal-head">
-          <strong id="accept-title">认可关闭任务</strong>
-          <button class="icon-btn" aria-label="关闭" @click="showAccept = false">×</button>
-        </div>
-        <form class="create-form" @submit.prevent="submitAccept">
-          <p class="hint">认可后任务将标记为「已认可关闭」并归档聊天，此操作不可重开；如仍需补充请改用「重新提问」。</p>
-          <label>
-            <span>认可备注（选填，最多 500 字）</span>
-            <input v-model="acceptForm.note" class="text-input" maxlength="500" placeholder="例如：结果符合要求，感谢" />
-          </label>
-          <p v-if="store.error" class="error">{{ store.error }}</p>
-          <div class="modal-foot">
-            <button class="btn" type="button" @click="showAccept = false">取消</button>
-            <button class="btn primary" :disabled="store.busy" type="submit">确认认可关闭</button>
           </div>
         </form>
       </div>

@@ -5,7 +5,6 @@ import { errors } from '../errors.js';
 import { ok, parseBody, requireIdempotencyKey, traceId } from '../middleware/validate.js';
 import { parseSeqCursor } from '../services/messageStream.js';
 import {
-  acceptQuestion,
   getPublisherTranscript,
   listPublisherTasks,
   reaskQuestion,
@@ -19,16 +18,12 @@ const reaskSchema = z.object({
   assignee_id: z.string().uuid().optional(),
 });
 
-const acceptSchema = z.object({
-  note: z.string().trim().max(500).optional(),
-});
-
 export function registerPublisherRoutes(router: Router, store: Store) {
   // 发布者任务列表：只返回当前账号发布的任务（管理员可通过 publisher_id 查看他人）
   router.get('/api/publisher/tasks', async (ctx) => {
     const principal = ctx.state.principal as Principal;
-    const stateRaw = typeof ctx.query.state === 'string' && ctx.query.state ? ctx.query.state : 'pending_accept';
-    const states: PublisherTaskState[] = ['pending_accept', 'accepted', 'in_progress', 'closed', 'all'];
+    const stateRaw = typeof ctx.query.state === 'string' && ctx.query.state ? ctx.query.state : 'completed';
+    const states: PublisherTaskState[] = ['completed', 'in_progress', 'closed', 'all'];
     if (!states.includes(stateRaw as PublisherTaskState)) throw errors.badRequest('state 参数无效');
     const sortRaw = typeof ctx.query.sort === 'string' && ctx.query.sort ? ctx.query.sort : 'updated';
     const sorts: PublisherTaskSort[] = ['updated', 'created'];
@@ -75,22 +70,6 @@ export function registerPublisherRoutes(router: Router, store: Store) {
       questionId: ctx.params.id,
       text: body.text,
       assigneeId: body.assignee_id,
-      idempotencyKey: key,
-      traceId: traceId(ctx),
-      credential: ctx.state.credential,
-    });
-    ok(ctx, result, { question_version: result.question.version });
-  });
-
-  // 发布者认可关闭：仅已完成且未结束的任务，写 ended_at + accepted 元数据（终态）
-  router.post('/api/publisher/tasks/:id/accept', async (ctx) => {
-    const principal = ctx.state.principal as Principal;
-    const body = parseBody(ctx, acceptSchema);
-    const rawBody = (ctx.request.body as Record<string, unknown>) ?? {};
-    const key = requireIdempotencyKey(ctx, rawBody);
-    const result = await acceptQuestion(store, principal, {
-      questionId: ctx.params.id,
-      note: body.note,
       idempotencyKey: key,
       traceId: traceId(ctx),
       credential: ctx.state.credential,
