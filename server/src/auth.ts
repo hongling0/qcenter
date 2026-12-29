@@ -109,9 +109,15 @@ export async function demoAuth(store: Store) {
     if (!human || !agent) throw errors.notFound('演示主体不存在');
     const agentApiKey = 'demo-agent-key-001';
     const hash = hashCredential(agentApiKey);
-    if (agent.credentialsHash !== hash) {
-      await tx.insertPrincipal({ ...agent, credentialsHash: hash });
+    // 演示入口自愈：Agent 可能被“删除 Agent”软删除、凭证被清空，这里恢复启用与凭证，保证 demo 令牌可用
+    if (agent.credentialsHash !== hash || agent.status !== 'active') {
+      await tx.updatePrincipal(agent.id, agent.tenantId, { status: 'active', credentialsHash: hash });
+      agent.status = 'active';
       agent.credentialsHash = hash;
+    }
+    if (human.status !== 'active') {
+      await tx.updatePrincipal(human.id, human.tenantId, { status: 'active' });
+      human.status = 'active';
     }
     return {
       humanToken: issueToken(human, 'session'),
