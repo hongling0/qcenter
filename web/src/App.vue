@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import ClarifyCard from './components/ClarifyCard.vue';
 import MarkdownText from './components/MarkdownText.vue';
 import QuestionCard from './components/QuestionCard.vue';
@@ -224,6 +224,84 @@ async function copyAgentKey(value?: string) {
 watch(() => store.selectedQuestionId, () => {
   messageText.value = '';
 });
+
+// ---- 消息流滚动：默认跟随最新消息；翻阅历史时不回弹；加载更早历史时保持阅读位置 ----
+const streamRef = ref<HTMLElement | null>(null);
+const stickToBottom = ref(true);
+const hasUnreadBelow = ref(false);
+
+function isNearStreamBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+}
+
+function scrollStreamToBottom(smooth = false) {
+  const el = streamRef.value;
+  if (!el) return;
+  el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  stickToBottom.value = true;
+  hasUnreadBelow.value = false;
+}
+
+function onStreamScroll() {
+  const el = streamRef.value;
+  if (!el) return;
+  stickToBottom.value = isNearStreamBottom(el);
+  if (stickToBottom.value) hasUnreadBelow.value = false;
+}
+
+const streamSignature = computed(() => {
+  const list = store.selectedMessages;
+  return {
+    qid: store.selectedQuestionId,
+    first: list.length ? list[0].seq : 0,
+    last: list.length ? list[list.length - 1].seq : 0,
+    count: list.length,
+  };
+});
+
+let streamPrev: { qid: string | null; first: number; last: number; count: number } | null = null;
+
+watch(streamSignature, async (next) => {
+  const prev = streamPrev;
+  const switched = !prev || prev.qid !== next.qid;
+  if (switched) {
+    stickToBottom.value = true;
+    hasUnreadBelow.value = false;
+    streamPrev = next;
+    await nextTick();
+    if (next.count > 0) scrollStreamToBottom();
+    return;
+  }
+  // 首次加载完成：定位到最新一条
+  if (prev.count === 0 && next.count > 0) {
+    streamPrev = next;
+    await nextTick();
+    scrollStreamToBottom();
+    return;
+  }
+  // 加载更早历史（向上翻页）：保持当前阅读位置，禁止跳回顶部
+  const prepended = next.first < prev.first && next.last === prev.last;
+  if (prepended) {
+    const el = streamRef.value;
+    const prevHeight = el?.scrollHeight ?? 0;
+    const prevTop = el?.scrollTop ?? 0;
+    streamPrev = next;
+    await nextTick();
+    if (streamRef.value) {
+      streamRef.value.scrollTop = prevTop + (streamRef.value.scrollHeight - prevHeight);
+      stickToBottom.value = isNearStreamBottom(streamRef.value);
+    }
+    return;
+  }
+  // 追加新消息（发送 / SSE / 增量拉取）：在底部则自动跟随，翻阅历史时只提示不跳动
+  const appended = next.last > prev.last || next.count > prev.count;
+  streamPrev = next;
+  if (!appended) return;
+  await nextTick();
+  if (next.qid !== store.selectedQuestionId) return;
+  if (stickToBottom.value) scrollStreamToBottom();
+  else hasUnreadBelow.value = true;
+}, { flush: 'pre' });
 
 const STATUS_LABEL: Record<string, string> = {
   draft: '未分配', assigned: '进行中', validating: '校验中',
@@ -467,6 +545,8 @@ function assigneeName(id?: string | null, fallback?: string | null) {
 
 async function submitMessage() {
   if (!q.value || !messageText.value.trim()) return;
+  // 自己发消息后总是滚动到最新
+  stickToBottom.value = true;
   const ok = await store.sendMessage(q.value.id, messageText.value);
   if (!ok) return;
   messageText.value = '';
@@ -699,7 +779,7 @@ onUnmounted(() => {
           </div>
         </header>
 
-        <div class="stream">
+        <div ref="streamRef" class="stream" @scroll="onStreamScroll">
           <div v-if="store.hasOlderMessages" class="load-older">
             <button class="btn" :disabled="store.loadingOlder" @click="store.loadOlderMessages()">
               {{ store.loadingOlder ? '加载中…' : '加载更早消息' }}
@@ -721,6 +801,8 @@ onUnmounted(() => {
               :disabled="store.busy" @click="removeMessage(m)">×</button>
           </div>
         </div>
+        <button v-if="hasUnreadBelow" class="stream-jump" type="button" title="滚动到最新消息"
+          @click="scrollStreamToBottom(true)">有新消息 ↓</button>
 
         <footer class="composer">
           <template v-if="!isEnded">
