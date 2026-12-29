@@ -64,6 +64,13 @@ export interface QuestionView {
   assigneeName?: string | null;
   supersededBy?: string | null;
   endedAt?: string | null;
+  /** 结束原因：manual_end（发布者/管理员手动结束）或 accepted（发布者认可关闭，终态） */
+  closeReason?: string | null;
+  completedAt?: string | null;
+  completedBy?: string | null;
+  acceptedAt?: string | null;
+  acceptedBy?: string | null;
+  acceptedNote?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -80,6 +87,8 @@ export interface TaskListItem {
   assigneeId: string | null;
   assigneeName?: string | null;
   endedAt: string | null;
+  closeReason?: string | null;
+  acceptedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -93,6 +102,7 @@ const SSE_EVENT_TYPES = [
   'question.deleted', 'question.ended', 'question.delivered', 'question.opened',
   'question.clarify', 'question.message', 'message.deleted', 'response.submitted',
   'conclusion.generated', 'conclusion.validated', 'question.completed',
+  'question.reasked', 'question.accepted',
   'question.expired', 'question.cancelled',
 ];
 
@@ -100,6 +110,7 @@ const SSE_EVENT_TYPES = [
 const MESSAGE_EVENT_TYPES = new Set([
   'question.created', 'question.assigned', 'question.reopened', 'question.reassigned', 'question.deleted',
   'question.ended', 'question.clarify', 'question.message', 'response.submitted',
+  'question.completed', 'question.reasked', 'question.accepted',
   'question.delivered', 'question.expired', 'question.cancelled',
 ]);
 const MESSAGE_PAGE_SIZE = 30;
@@ -1278,6 +1289,50 @@ export const useChatStore = defineStore('chat', () => {
     }
   }
 
+  /** 发布者重新提问：已完成任务原地回到进行中（追加消息、重置租约，执行者可重新领取） */
+  async function reask(questionId: string, text: string, assigneeId?: string) {
+    busy.value = true;
+    error.value = '';
+    try {
+      const res = await api<any>(`/api/publisher/tasks/${questionId}/reask`, {
+        method: 'POST', idempotencyKey: key(),
+        body: { text, ...(assigneeId ? { assignee_id: assigneeId } : {}) },
+      });
+      await loadMyTasks();
+      await loadQuestionDetail(questionId);
+      await loadNewMessages(questionId);
+      if (activeView.value === 'center') void loadTaskCenter({ keepLoaded: true });
+      return res;
+    } catch (e: any) {
+      error.value = e.message || '重新提问失败';
+      return null;
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  /** 发布者认可关闭：仅已完成且未结束的任务，写 endedAt 并进入 accepted 终态 */
+  async function acceptQuestion(questionId: string, note?: string) {
+    busy.value = true;
+    error.value = '';
+    try {
+      const res = await api<any>(`/api/publisher/tasks/${questionId}/accept`, {
+        method: 'POST', idempotencyKey: key(),
+        body: { ...(note?.trim() ? { note: note.trim() } : {}) },
+      });
+      await loadMyTasks();
+      await loadQuestionDetail(questionId);
+      await loadNewMessages(questionId);
+      if (activeView.value === 'center') void loadTaskCenter({ keepLoaded: true });
+      return res;
+    } catch (e: any) {
+      error.value = e.message || '认可关闭失败';
+      return null;
+    } finally {
+      busy.value = false;
+    }
+  }
+
   async function endQuestion(questionId: string) {
     busy.value = true;
     error.value = '';
@@ -1338,5 +1393,6 @@ export const useChatStore = defineStore('chat', () => {
     setStatusFilter, setListSort, switchView, loadTaskCenter, setCenterGroup, setCenterSort,
     toggleCenterOrder, setCenterSearch,
     createQuestion, deleteQuestion, deleteMessage, sendMessage, reassign, reopen, endQuestion, completeQuestion,
+    reask, acceptQuestion,
   };
 });

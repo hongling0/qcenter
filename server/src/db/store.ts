@@ -35,9 +35,28 @@ export interface Tx {
   getQuestion(id: string, tenantId?: string): Promise<Question | null>;
   listQuestions(tenantId: string, filter?: { status?: string; createdBy?: string; ids?: string[] }): Promise<Question[]>;
   insertQuestion(q: Question): Promise<void>;
-  updateQuestion(id: string, tenantId: string, patch: Partial<Pick<Question, 'supersededBy'>>): Promise<Question | null>;
+  updateQuestion(
+    id: string,
+    tenantId: string,
+    patch: Partial<Pick<Question,
+      'supersededBy' | 'completedAt' | 'completedBy' |
+      'acceptedAt' | 'acceptedBy' | 'acceptedNote' | 'closeReason'>>,
+  ): Promise<Question | null>;
   /** 以版本号 CAS 设置/清除“结束”标记，返回新版本的问题 */
   setQuestionEnded(id: string, tenantId: string, endedAt: Date | null, expectedVersion: number): Promise<Question | null>;
+  /** 发布者认可关闭：仅当 status=completed 且 ended_at IS NULL 时按版本号 CAS 写入结束与认可信息 */
+  acceptQuestion(
+    id: string,
+    tenantId: string,
+    meta: {
+      endedAt: Date;
+      acceptedAt: Date;
+      acceptedBy: string;
+      acceptedNote: string | null;
+      closeReason: Question['closeReason'];
+    },
+    expectedVersion: number,
+  ): Promise<Question | null>;
   softDeleteQuestion(id: string, tenantId: string, at: Date): Promise<Question | null>;
   casQuestionStatus(
     id: string, tenantId: string, from: Question['status'],
@@ -110,12 +129,21 @@ export interface Tx {
   getMaxEventSeq(tenantId: string): Promise<number>;
   /** 批量取每个问题最后一条人类消息的 seq（Agent 轮询列表用，避免逐条 N+1 查询） */
   getLastHumanMessageSeqByQuestions(tenantId: string, questionIds: string[]): Promise<Map<string, number>>;
+  /** 批量取每个任务的消息统计（发布者任务列表用：条数、最后一条 seq/时间/摘要） */
+  getQuestionMessageStats(tenantId: string, questionIds: string[]): Promise<Map<string, QuestionMessageStats>>;
   /** 保留策略：清理早于 cutoff 的过期数据，返回删除条数 */
   deleteEventsBefore(cutoff: Date): Promise<number>;
   deleteAuditsBefore(cutoff: Date): Promise<number>;
   deleteIdempotencyBefore(cutoff: Date): Promise<number>;
   getLastAuditHash(): Promise<string | null>;
   insertAudit(a: AuditRecord): Promise<void>;
+}
+
+export interface QuestionMessageStats {
+  messageCount: number;
+  lastMessageSeq: number | null;
+  lastMessageAt: Date | null;
+  lastMessagePreview: string | null;
 }
 
 export interface StoreStats {

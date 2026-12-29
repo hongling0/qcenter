@@ -17,7 +17,9 @@ describe('状态机转移表', () => {
     expect(canTransition('validating', 'completed')).toBe(true);
     expect(canTransition('validating', 'needs_clarification')).toBe(true);
     expect(canTransition('draft', 'completed')).toBe(false);
-    expect(canTransition('completed', 'assigned')).toBe(false);
+    // 发布者重新提问：已完成未结束任务原地回到进行中（T14）
+    expect(canTransition('completed', 'assigned')).toBe(true);
+    expect(canTransition('completed', 'completed')).toBe(true); // T15 认可关闭（写 ended_at）
   });
 
   it('终态不可变', () => {

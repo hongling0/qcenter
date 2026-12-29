@@ -8,6 +8,7 @@ import type { Tx } from '../db/store.js';
 import { errors } from '../errors.js';
 import { acquireLease, heartbeatLease, releaseLease } from '../domain/lease.js';
 import { ok, parseBody, requireIdempotencyKey, traceId } from '../middleware/validate.js';
+import { completeAssignmentByExecutor } from '../services/questionService.js';
 import { submitResponse } from '../services/submitResponse.js';
 import { clampMessageLimit, pageMessages, parseSeqCursor } from '../services/messageStream.js';
 import type { Principal } from '../types.js';
@@ -44,6 +45,10 @@ const agentResponseSchema = z.object({
   prompt_version: z.string().optional(),
   tool_calls: z.array(z.unknown()).optional(),
   idempotency_key: z.string().optional(),
+});
+
+const agentCompleteSchema = z.object({
+  note: z.string().trim().max(500).optional(),
 });
 
 function requireAgent(principal: Principal): void {
@@ -261,5 +266,22 @@ export function registerAgentRoutes(router: Router, store: Store) {
       },
     });
     ok(ctx, outcome, { question_version: outcome.version });
+  });
+
+  // 执行者完成：提交回复后由执行者显式把任务标记为已完成（回复与完成保持分离）
+  router.post('/api/agent/assignments/:id/complete', async (ctx) => {
+    const principal = ctx.state.principal as Principal;
+    requireAgent(principal);
+    const body = parseBody(ctx, agentCompleteSchema);
+    const rawBody = (ctx.request.body as Record<string, unknown>) ?? {};
+    const key = requireIdempotencyKey(ctx, rawBody);
+    const result = await completeAssignmentByExecutor(store, principal, {
+      assignmentId: ctx.params.id,
+      note: body.note,
+      idempotencyKey: key,
+      traceId: traceId(ctx),
+      credential: ctx.state.credential,
+    });
+    ok(ctx, result, { question_version: result.version });
   });
 }

@@ -44,7 +44,14 @@ function mapQuestion(r: Row): Question {
     id: r.id, tenantId: r.tenant_id, templateId: r.template_id, templateVersionId: r.template_version_id,
     snapshot: json(r.snapshot), status: r.status, payload: json(r.payload), priority: num(r.priority),
     dueAt: r.due_at ? date(r.due_at) : null, version: num(r.version), createdBy: r.created_by,
-    supersededBy: r.superseded_by, endedAt: r.ended_at ? date(r.ended_at) : null,
+    supersededBy: r.superseded_by,
+    completedAt: r.completed_at ? date(r.completed_at) : null,
+    completedBy: r.completed_by ?? null,
+    acceptedAt: r.accepted_at ? date(r.accepted_at) : null,
+    acceptedBy: r.accepted_by ?? null,
+    acceptedNote: r.accepted_note ?? null,
+    endedAt: r.ended_at ? date(r.ended_at) : null,
+    closeReason: r.close_reason ?? null,
     deletedAt: r.deleted_at ? date(r.deleted_at) : null,
     traceId: r.trace_id, createdAt: date(r.created_at), updatedAt: date(r.updated_at),
   };
@@ -285,21 +292,51 @@ export class PostgresStore implements Store {
       },
       async insertQuestion(x) {
         await q(`INSERT INTO questions (id,tenant_id,template_id,template_version_id,snapshot,status,payload,
-          priority,due_at,version,created_by,superseded_by,ended_at,trace_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, [
+          priority,due_at,version,created_by,superseded_by,completed_at,completed_by,accepted_at,accepted_by,
+          accepted_note,ended_at,close_reason,trace_id)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`, [
           x.id, x.tenantId, x.templateId, x.templateVersionId, JSON.stringify(x.snapshot), x.status,
           JSON.stringify(x.payload), x.priority, x.dueAt, x.version, x.createdBy, x.supersededBy,
-          x.endedAt, x.traceId,
+          x.completedAt, x.completedBy, x.acceptedAt, x.acceptedBy, x.acceptedNote,
+          x.endedAt, x.closeReason, x.traceId,
         ]);
       },
       async updateQuestion(id, tenantId, patch) {
-        const r = await one(`UPDATE questions SET superseded_by=$3, updated_at=now()
-          WHERE id=$1 AND tenant_id=$2 RETURNING *`, [id, tenantId, patch.supersededBy ?? null]);
+        const cols: Record<string, string> = {
+          supersededBy: 'superseded_by',
+          completedAt: 'completed_at', completedBy: 'completed_by',
+          acceptedAt: 'accepted_at', acceptedBy: 'accepted_by', acceptedNote: 'accepted_note',
+          closeReason: 'close_reason',
+        };
+        const sets: string[] = [];
+        const params: unknown[] = [id, tenantId];
+        for (const [k, v] of Object.entries(patch)) {
+          if (cols[k]) {
+            params.push(v);
+            sets.push(`${cols[k]}=$${params.length}`);
+          }
+        }
+        if (!sets.length) {
+          const r = await one('SELECT * FROM questions WHERE id=$1 AND tenant_id=$2', [id, tenantId]);
+          return r ? mapQuestion(r) : null;
+        }
+        const r = await one(`UPDATE questions SET ${sets.join(',')}, updated_at=now()
+          WHERE id=$1 AND tenant_id=$2 RETURNING *`, params);
         return r ? mapQuestion(r) : null;
       },
       async setQuestionEnded(id, tenantId, endedAt, expectedVersion) {
         const r = await one(`UPDATE questions SET ended_at=$3, version=version+1, updated_at=now()
           WHERE id=$1 AND tenant_id=$2 AND version=$4 RETURNING *`,
           [id, tenantId, endedAt, expectedVersion]);
+        return r ? mapQuestion(r) : null;
+      },
+      async acceptQuestion(id, tenantId, meta, expectedVersion) {
+        const r = await one(`UPDATE questions SET ended_at=$3, accepted_at=$4, accepted_by=$5,
+          accepted_note=$6, close_reason=$7, version=version+1, updated_at=now()
+          WHERE id=$1 AND tenant_id=$2 AND version=$8 AND status='completed' AND ended_at IS NULL
+          RETURNING *`,
+          [id, tenantId, meta.endedAt, meta.acceptedAt, meta.acceptedBy,
+            meta.acceptedNote, meta.closeReason, expectedVersion]);
         return r ? mapQuestion(r) : null;
       },
       async softDeleteQuestion(id, tenantId, at) {
@@ -568,6 +605,38 @@ export class PostgresStore implements Store {
           WHERE tenant_id=$1 AND deleted_at IS NULL AND role='human' AND question_id = ANY($2)
           GROUP BY question_id`, [tenantId, questionIds]);
         for (const r of rows) out.set(r.question_id, Number(r.max_seq));
+        return out;
+      },
+      async getQuestionMessageStats(tenantId, questionIds) {
+        const out = new Map<string, {
+          messageCount: number; lastMessageSeq: number | null;
+          lastMessageAt: Date | null; lastMessagePreview: string | null;
+        }>();
+        if (!questionIds.length) return out;
+        const rows = await q(`SELECT s.question_id, c.cnt, s.seq, s.created_at, s.content
+          FROM (
+            SELECT DISTINCT ON (question_id) question_id, seq, created_at, content
+            FROM messages
+            WHERE tenant_id=$1 AND deleted_at IS NULL AND question_id = ANY($2::uuid[])
+            ORDER BY question_id, seq DESC
+          ) s
+          JOIN (
+            SELECT question_id, COUNT(*)::int AS cnt FROM messages
+            WHERE tenant_id=$1 AND deleted_at IS NULL AND question_id = ANY($2::uuid[])
+            GROUP BY question_id
+          ) c USING (question_id)`, [tenantId, questionIds]);
+        for (const r of rows) {
+          const content = json(r.content) as Record<string, unknown> | null;
+          const rawText = typeof content?.summary === 'string' && content.summary
+            ? content.summary
+            : typeof content?.text === 'string' ? content.text : '';
+          out.set(r.question_id, {
+            messageCount: Number(r.cnt ?? 0),
+            lastMessageSeq: Number(r.seq),
+            lastMessageAt: r.created_at ? date(r.created_at) : null,
+            lastMessagePreview: rawText ? rawText.replace(/\s+/g, ' ').slice(0, 120) : null,
+          });
+        }
         return out;
       },
       async deleteEventsBefore(cutoff) {

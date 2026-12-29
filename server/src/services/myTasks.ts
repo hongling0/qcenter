@@ -28,6 +28,9 @@ export interface MyTaskItem {
   assigneeId: string | null;
   assigneeName: string | null;
   endedAt: Date | null;
+  /** 结束原因：accepted 表示发布者已认可关闭 */
+  closeReason: Question['closeReason'];
+  acceptedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -147,6 +150,8 @@ export async function listMyTasks(store: Store, principal: Principal, query: MyT
         assigneeId,
         assigneeName: assigneeId ? principals.get(assigneeId)?.name ?? null : null,
         endedAt: q.endedAt,
+        closeReason: q.closeReason,
+        acceptedAt: q.acceptedAt,
         createdAt: q.createdAt,
         updatedAt: q.updatedAt,
       };

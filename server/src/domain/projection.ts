@@ -10,6 +10,8 @@ const CARD_BY_EVENT: Record<string, CardType> = {
   'question.ended': 'system_notice',
   // 仅手动「标记完成」会带 inboxFor（自动校验完成不带），届时投影为系统提示
   'question.completed': 'system_notice',
+  'question.reasked': 'system_notice',
+  'question.accepted': 'system_notice',
   'question.clarify': 'clarify_card',
   'question.message': 'reply_bubble',
   'response.submitted': 'reply_bubble',

@@ -144,4 +144,38 @@ describe('Agent 租约', () => {
     expect(saved!.fencingToken).toBe(99);
     expect(Date.now() - started).toBeLessThan(2000);
   });
+
+  it('心跳不消耗续约次数；达到续约上限回收后回到 released 并可再次领取（任务不会卡死）', async () => {
+    vi.useFakeTimers();
+    const { store, agent, assignment, questionId } = await setup();
+    const lease = await store.transaction(async (tx) => {
+      const q = (await tx.getQuestion(questionId))!;
+      const a = (await tx.getCurrentAssignment(questionId))!;
+      return acquireLease(tx, { assignment: a, question: q, principal: agent, traceId: 'ta-hb' });
+    });
+
+    // 连续心跳多次，不应累加 leaseCount
+    for (let i = 0; i < config.leaseMaxRenewals + 3; i++) {
+      await store.transaction(async (tx) => heartbeatLease(tx, {
+        assignment: (await tx.getAssignment(assignment.id))!, principal: agent, ...lease,
+      }));
+    }
+    const afterHb = await store.transaction((tx) => tx.getAssignment(assignment.id));
+    expect(afterHb!.leaseCount).toBe(1);
+
+    // 模拟已达到续约上限且租约超时：回收后应回到 released 并重置计数，而不是永久 expired
+    await store.transaction((tx) => tx.updateAssignment(assignment.id, { leaseCount: config.leaseMaxRenewals }));
+    vi.setSystemTime(Date.now() + config.leaseTtlSec * 1000 + 5000);
+    expect(await reclaimExpiredLeases(store)).toBe(1);
+    const reclaimed = await store.transaction((tx) => tx.getAssignment(assignment.id));
+    expect(reclaimed!.executionStatus).toBe('released');
+    expect(reclaimed!.leaseCount).toBe(0);
+
+    const next = await store.transaction(async (tx) => {
+      const q = (await tx.getQuestion(questionId))!;
+      const a = (await tx.getCurrentAssignment(questionId))!;
+      return acquireLease(tx, { assignment: a, question: q, principal: agent, traceId: 'ta-hb-2' });
+    });
+    expect(next.fencingToken).toBe(reclaimed!.fencingToken + 1);
+  });
 });

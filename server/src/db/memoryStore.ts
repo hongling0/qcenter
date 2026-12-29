@@ -168,7 +168,19 @@ function snapshotToData(s: Snapshot['data']): Data {
   }
   for (const t of s.templates ?? []) d.templates.set(t.id, t);
   for (const t of s.templateVersions ?? []) d.templateVersions.set(t.id, t);
-  for (const q of s.questions ?? []) d.questions.set(q.id, q);
+  for (const q of s.questions ?? []) {
+    // 兼容旧快照：补齐发布者操作新增字段；历史已结束但未标原因的视为手动结束
+    const endedAt = q.endedAt ?? null;
+    d.questions.set(q.id, {
+      ...q,
+      completedAt: q.completedAt ?? null,
+      completedBy: q.completedBy ?? null,
+      acceptedAt: q.acceptedAt ?? null,
+      acceptedBy: q.acceptedBy ?? null,
+      acceptedNote: q.acceptedNote ?? null,
+      closeReason: q.closeReason ?? (endedAt ? 'manual_end' : null),
+    });
+  }
   for (const a of s.assignments ?? []) d.assignments.set(a.id, a);
   for (const r of s.responses ?? []) d.responses.set(r.id, r);
   for (const c of s.conclusions ?? []) d.conclusions.set(c.id, c);
@@ -194,7 +206,7 @@ const MUTATING_TX_METHODS = new Set<string>([
   'insertPrincipal', 'updatePrincipal',
   'insertAccount', 'updateAccount',
   'insertTemplateVersion',
-  'insertQuestion', 'softDeleteQuestion', 'updateQuestion', 'setQuestionEnded', 'casQuestionStatus',
+  'insertQuestion', 'softDeleteQuestion', 'updateQuestion', 'setQuestionEnded', 'acceptQuestion', 'casQuestionStatus',
   'insertAssignment', 'updateAssignment',
   'insertResponse', 'insertConclusion',
   'insertReviewTask', 'updateReviewTask',
@@ -455,6 +467,23 @@ export class MemoryStore implements Store {
         d.questions.set(id, updated);
         return updated;
       },
+      async acceptQuestion(id, tenantId, meta, expectedVersion) {
+        const q = d.questions.get(id);
+        if (!q || q.tenantId !== tenantId || q.version !== expectedVersion) return null;
+        if (q.status !== 'completed' || q.endedAt) return null;
+        const updated: Question = {
+          ...q,
+          endedAt: meta.endedAt,
+          acceptedAt: meta.acceptedAt,
+          acceptedBy: meta.acceptedBy,
+          acceptedNote: meta.acceptedNote,
+          closeReason: meta.closeReason,
+          version: q.version + 1,
+          updatedAt: new Date(),
+        };
+        d.questions.set(id, updated);
+        return updated;
+      },
       async casQuestionStatus(id, tenantId, from, expectedVersion, to) {
         const q = d.questions.get(id);
         if (!q || q.tenantId !== tenantId || q.status !== from || q.version !== expectedVersion) {
@@ -628,6 +657,38 @@ export class MemoryStore implements Store {
           if (!ids.has(m.questionId)) continue;
           const prev = out.get(m.questionId);
           if (prev === undefined || m.seq > prev) out.set(m.questionId, m.seq);
+        }
+        return out;
+      },
+      async getQuestionMessageStats(tenantId, questionIds) {
+        const out = new Map<string, {
+          messageCount: number; lastMessageSeq: number | null;
+          lastMessageAt: Date | null; lastMessagePreview: string | null;
+        }>();
+        if (!questionIds.length) return out;
+        const ids = new Set(questionIds);
+        for (const m of d.messages.values()) {
+          if (m.deletedAt || m.tenantId !== tenantId || !m.questionId || !ids.has(m.questionId)) continue;
+          const prev = out.get(m.questionId);
+          const content = (m.content || {}) as Record<string, unknown>;
+          const rawText = typeof content.summary === 'string' && content.summary
+            ? content.summary
+            : typeof content.text === 'string' ? content.text : '';
+          if (!prev) {
+            out.set(m.questionId, {
+              messageCount: 1,
+              lastMessageSeq: m.seq,
+              lastMessageAt: m.createdAt,
+              lastMessagePreview: rawText ? rawText.replace(/\s+/g, ' ').slice(0, 120) : null,
+            });
+          } else {
+            prev.messageCount += 1;
+            if (prev.lastMessageSeq === null || m.seq > prev.lastMessageSeq) {
+              prev.lastMessageSeq = m.seq;
+              prev.lastMessageAt = m.createdAt;
+              prev.lastMessagePreview = rawText ? rawText.replace(/\s+/g, ' ').slice(0, 120) : null;
+            }
+          }
         }
         return out;
       },

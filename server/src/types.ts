@@ -30,8 +30,13 @@ export type EventType =
   | 'conclusion.generated'
   | 'conclusion.validated'
   | 'question.completed'
+  | 'question.reasked'
+  | 'question.accepted'
   | 'question.expired'
   | 'question.cancelled';
+
+/** 结束原因：发布者认可关闭 / 手动结束 / 取消 */
+export type QuestionCloseReason = 'accepted' | 'manual_end' | 'cancelled';
 
 export interface Principal {
   id: string;
@@ -89,8 +94,17 @@ export interface Question {
   version: number;
   createdBy: string;
   supersededBy: string | null;
+  /** 执行者/人工标记完成的时间与操作者（发布者操作接口） */
+  completedAt: Date | null;
+  completedBy: string | null;
+  /** 发布者认可关闭的时间、操作者与备注 */
+  acceptedAt: Date | null;
+  acceptedBy: string | null;
+  acceptedNote: string | null;
   /** 正交于流程状态的“结束”标记：任何状态都可结束，重开时清空并回到原流程状态 */
   endedAt: Date | null;
+  /** 结束原因；endedAt 非空时用于区分「认可关闭」与「手动结束/取消」 */
+  closeReason: QuestionCloseReason | null;
   deletedAt: Date | null;
   traceId: string | null;
   createdAt: Date;

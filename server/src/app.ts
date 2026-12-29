@@ -11,6 +11,7 @@ import { registerAdminRoutes } from './routes/admin.js';
 import { registerAgentRoutes } from './routes/agent.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerMeRoutes } from './routes/me.js';
+import { registerPublisherRoutes } from './routes/publisher.js';
 import { registerQuestionRoutes } from './routes/questions.js';
 import { registerStreamRoutes } from './routes/stream.js';
 
@@ -28,6 +29,7 @@ export function createApp(store: Store): Koa {
   registerAccountRoutes(router, store);
   registerMeRoutes(router, store);
   registerQuestionRoutes(router, store);
+  registerPublisherRoutes(router, store);
   registerAgentRoutes(router, store);
   registerStreamRoutes(router, store);
   registerAdminRoutes(router, store);
