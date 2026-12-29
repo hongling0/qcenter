@@ -44,6 +44,33 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.6 syst
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .panel-head h4 { margin: 0; }
 .panel-head .count { color: var(--muted); font-weight: 400; font-size: 12px; }
+/* 「待我处理」统一待办：顶部面板 + 执行者/发布者分组 */
+.todo-panel { flex: 0 0 auto; padding-bottom: 6px; }
+.todo-toggle { cursor: pointer; display: flex; align-items: center; gap: 4px; user-select: none; }
+.todo-caret { color: var(--muted); font-size: 11px; }
+.todo-count { color: var(--muted); }
+.todo-count.attention { color: var(--accent); font-weight: 600; }
+.todo-body { max-height: 26vh; overflow-y: auto; overflow-x: hidden; padding-right: 2px; }
+.todo-body::-webkit-scrollbar { width: 6px; }
+.todo-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+.todo-empty { padding: 4px 2px 6px; }
+.todo-group { margin-bottom: 6px; }
+.todo-group-head { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted);
+  padding: 2px 2px 4px; }
+.todo-group-head .count { color: var(--muted); font-size: 11px; }
+.todo-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 5px 7px;
+  margin-bottom: 5px; cursor: pointer; color: var(--text); text-align: left; font: inherit; font-size: 12px; }
+.todo-item:hover { border-color: var(--accent); }
+.todo-item.active { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.todo-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-tags { display: flex; align-items: center; gap: 3px; flex-shrink: 0; }
+.todo-stage { font-size: 10px; padding: 0 5px; line-height: 1.6; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.todo-stage.stage-to_reply, .todo-stage.stage-to_review { color: var(--accent); border-color: var(--accent); }
+.todo-stage.stage-to_complete { color: var(--ok); border-color: var(--ok); }
+.todo-rel { font-size: 10px; padding: 0 5px; line-height: 1.6; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border); color: var(--warn); white-space: nowrap; }
 .sort-btn { background: transparent; border: 1px solid var(--border); border-radius: 6px;
   color: var(--muted); font-size: 11px; padding: 2px 7px; cursor: pointer; white-space: nowrap; }
 .sort-btn:hover { border-color: var(--accent); color: var(--accent); }

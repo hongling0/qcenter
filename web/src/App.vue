@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import ClarifyCard from './components/ClarifyCard.vue';
 import MarkdownText from './components/MarkdownText.vue';
 import QuestionCard from './components/QuestionCard.vue';
-import { useChatStore, type CenterGroup, type CenterSort, type StatusFilter } from './stores/chat';
+import { useChatStore, type CenterGroup, type CenterSort, type StatusFilter, type TodoItem } from './stores/chat';
 
 const store = useChatStore();
 const form = reactive({
@@ -326,6 +326,14 @@ const centerGroups: Array<{ key: CenterGroup; label: string }> = [
   { key: 'ended', label: '已结束' },
 ];
 let centerSearchTimer: ReturnType<typeof setTimeout> | null = null;
+// 「待我处理」面板：折叠状态与阶段文案
+const showTodo = ref(true);
+const todoStageLabel: Record<string, string> = {
+  to_lease: '待领取', to_reply: '待回复', to_complete: '待完成', to_review: '待查看',
+};
+function openTodoItem(item: TodoItem) {
+  store.selectQuestion(item.question_id);
+}
 /** #路由监听解绑函数（onUnmounted 清理） */
 let unbindHash: (() => void) | null = null;
 const q = computed(() => store.selectedQuestion);
@@ -679,6 +687,42 @@ onUnmounted(() => {
       </div>
 
       <button class="btn primary full" @click="openCreate">+ 新建任务</button>
+
+      <div class="panel todo-panel">
+        <div class="panel-head">
+          <h4 class="todo-toggle" role="button" tabindex="0" :title="showTodo ? '收起待办' : '展开待办'"
+            @click="showTodo = !showTodo" @keydown.enter="showTodo = !showTodo">
+            <span class="todo-caret">{{ showTodo ? '▾' : '▸' }}</span>待我处理
+            <span class="count todo-count" :class="{ attention: store.todo.counts.total > 0 }">{{ store.todo.counts.total }}</span>
+          </h4>
+          <button class="sort-btn" :disabled="store.todoLoading" title="刷新待办"
+            @click="store.loadTodo()">{{ store.todoLoading ? '…' : '↻' }}</button>
+        </div>
+        <div v-if="showTodo" class="todo-body">
+          <div v-if="!store.todo.counts.total" class="meta todo-empty">暂无待办</div>
+          <template v-else>
+            <div v-for="g in store.todo.groups" :key="g.key" class="todo-group">
+              <template v-if="g.items.length">
+                <div class="todo-group-head">
+                  <span>{{ g.label }}</span>
+                  <span class="count">{{ g.count }}</span>
+                  <span v-if="g.has_more" class="meta">显示前 {{ g.items.length }} 条</span>
+                </div>
+                <button v-for="it in g.items" :key="it.question_id" type="button"
+                  class="todo-item" :class="{ active: store.selectedQuestionId === it.question_id }"
+                  :title="it.title + ' · ' + (todoStageLabel[it.stage] || it.stage)"
+                  @click="openTodoItem(it)">
+                  <span class="todo-title">{{ it.title }}</span>
+                  <span class="todo-tags">
+                    <span class="todo-stage" :class="'stage-' + it.stage">{{ todoStageLabel[it.stage] || it.stage }}</span>
+                    <span v-if="it.relation === 'both'" class="todo-rel" title="你既是发布者也是处理人">双角色</span>
+                  </span>
+                </button>
+              </template>
+            </div>
+          </template>
+        </div>
+      </div>
 
       <div class="panel task-panel">
         <div class="panel-head">

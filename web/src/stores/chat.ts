@@ -93,6 +93,59 @@ export type StatusFilter = 'all' | 'active' | 'completed' | 'ended';
 export type CenterGroup = 'all' | 'unassigned' | 'active' | 'completed' | 'ended';
 export type CenterSort = 'created_at' | 'updated_at' | 'priority';
 
+export type TodoStage = 'to_lease' | 'to_reply' | 'to_complete' | 'to_review';
+export type TodoGroupKey = 'executor' | 'publisher';
+export type TodoRelation = 'executor' | 'publisher' | 'both';
+
+export interface TodoItem {
+  question_id: string;
+  title: string;
+  status: string;
+  version: number;
+  priority: number;
+  group: TodoGroupKey;
+  stage: TodoStage;
+  relation: TodoRelation;
+  allowed_actions: string[];
+  assignee_id: string | null;
+  assignee_name: string | null;
+  created_by: string;
+  created_by_name: string | null;
+  completed_at: string | null;
+  completed_by: string | null;
+  completed_by_name: string | null;
+  lease_expires_at: string | null;
+  last_message_seq: number | null;
+  message_count: number;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface TodoGroup {
+  key: TodoGroupKey;
+  label: string;
+  count: number;
+  has_more: boolean;
+  items: TodoItem[];
+}
+
+export interface TodoCounts {
+  executor: number;
+  publisher: number;
+  total: number;
+  by_stage: Record<TodoStage, number>;
+}
+
+export interface TodoState {
+  counts: TodoCounts;
+  groups: TodoGroup[];
+}
+
+const emptyTodoCounts = (): TodoCounts => ({
+  executor: 0, publisher: 0, total: 0,
+  by_stage: { to_lease: 0, to_reply: 0, to_complete: 0, to_review: 0 },
+});
+
 const SSE_EVENT_TYPES = [
   'question.created', 'question.assigned', 'question.reopened', 'question.reactivated', 'question.reassigned',
   'question.deleted', 'question.ended', 'question.delivered', 'question.opened',
@@ -192,6 +245,11 @@ export const useChatStore = defineStore('chat', () => {
   const hasOlderMessages = ref(false);
   const oldestSeq = ref<number | null>(null);
   const newestSeq = ref<number | null>(null);
+  // 统一待办「待我处理」：执行者（待领取/待回复/待完成）与发布者（待查看）
+  const todo = ref<TodoState>({ counts: emptyTodoCounts(), groups: [] });
+  const todoLoading = ref(false);
+  let todoToken = 0;
+  let todoRefreshTimer: ReturnType<typeof setTimeout> | null = null;
   let messagesToken = 0;
   let source: EventSource | null = null;
   let sseRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -227,6 +285,24 @@ export const useChatStore = defineStore('chat', () => {
     return params.toString();
   }
 
+  /** 统一待办「待我处理」：执行者 / 发布者两个分组，按任务当前动作归组（同一任务只出现一次） */
+  async function loadTodo() {
+    const token = ++todoToken;
+    todoLoading.value = true;
+    try {
+      const res = await api<any>('/api/me/todo?limit=50');
+      if (token !== todoToken) return;
+      todo.value = {
+        counts: { ...emptyTodoCounts(), ...(res.counts || {}) },
+        groups: Array.isArray(res.groups) ? res.groups : [],
+      };
+    } catch {
+      // 待办是辅助信息，加载失败不打断主流程（保持上一次结果）
+    } finally {
+      if (token === todoToken) todoLoading.value = false;
+    }
+  }
+
   /**
    * 拉取左侧列表第一页（默认 20 条）。
    * keepLoaded=true 时按当前已加载数量刷新（SSE 增量刷新用，最多刷新已滚出来的部分，不重拉全量）。
@@ -243,6 +319,7 @@ export const useChatStore = defineStore('chat', () => {
       listHasMore.value = Boolean(res.has_more);
       listNextCursor.value = res.next_cursor ?? null;
       if (typeof res.last_seq === 'number') lastSeq.value = Math.max(lastSeq.value, res.last_seq);
+      void loadTodo();
       // 首次进入、当前选中任务不存在、或切换筛选/搜索后选中任务已不在结果中时，
       // 默认选中列表第一条并按需加载详情/消息（keepLoaded 刷新保持当前选中，即使它在后面的分页里）
       const selectedInList = listItems.value.some((x) => x.id === selectedQuestionId.value);
@@ -754,6 +831,10 @@ export const useChatStore = defineStore('chat', () => {
     listToken++;
     if (listRefreshTimer) { clearTimeout(listRefreshTimer); listRefreshTimer = null; }
     if (listReloadTimer) { clearTimeout(listReloadTimer); listReloadTimer = null; }
+    todo.value = { counts: emptyTodoCounts(), groups: [] };
+    todoLoading.value = false;
+    todoToken++;
+    if (todoRefreshTimer) { clearTimeout(todoRefreshTimer); todoRefreshTimer = null; }
     centerItems.value = [];
     centerTotal.value = 0;
     centerHasMore.value = false;
@@ -1359,6 +1440,7 @@ export const useChatStore = defineStore('chat', () => {
     centerLoadingMore, centerHasMore, centerNextCursor, loadMoreCenter,
     questionList, questionTotal, visibleQuestionList, hasMoreList, loadMoreList,
     listLoading, listLoadingMore,
+    todo, todoLoading, loadTodo,
     selectedQuestion, selectedMessages, selectedConclusion,
     init, login, register, logout, updateProfile, changePassword,
     openAccount, loadMe, loadAgents, createAgent, rotateAgentKey, updateAgent, deleteAgent,

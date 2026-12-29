@@ -4,11 +4,21 @@ import { errors } from '../errors.js';
 import { ok } from '../middleware/validate.js';
 import { getInbox } from '../services/questionService.js';
 import { listMyTasks, type MyTasksFilter, type MyTasksSort } from '../services/myTasks.js';
+import { getMyTodo } from '../services/myTodo.js';
 import type { Principal } from '../types.js';
 
 export function registerMeRoutes(router: Router, store: Store) {
   router.get('/api/health', async (ctx) => ok(ctx, { status: 'ok' }));
 
+  // 统一待办「待我处理」：执行者（待领取/待回复/待完成）与发布者（已完成待查看）两个分组，
+  // 按任务当前动作归组并按 questionId 去重；`/api/me/inbox` 为历史聚合接口，保持不变
+  router.get('/api/me/todo', async (ctx) => {
+    const principal = ctx.state.principal as Principal;
+    const raw = ctx.query.limit;
+    const n = raw === undefined ? 50 : Number(raw);
+    const limit = Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), 1), 100) : 50;
+    ok(ctx, await getMyTodo(store, principal, { limit }));
+  });
   router.get('/api/me/inbox', async (ctx) => {
     const principal = ctx.state.principal as Principal;
     const raw = ctx.query.message_limit;
