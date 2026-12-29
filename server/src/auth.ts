@@ -105,26 +105,29 @@ export async function demoAuth(store: Store) {
   if (config.dbDriver !== 'memory') throw errors.notFound('演示鉴权仅在 memory 模式可用');
   return store.transaction(async (tx) => {
     const human = await tx.getPrincipal(DEMO_HUMAN);
+    if (!human || human.status !== 'active') throw errors.notFound('演示主体不存在');
+    // 演示 Agent 可被用户在页面删除：删除/停用后不再自动恢复，演示入口降级为只签发 humanToken
     const agent = await tx.getPrincipal(DEMO_AGENT);
-    if (!human || !agent) throw errors.notFound('演示主体不存在');
-    const agentApiKey = 'demo-agent-key-001';
-    const hash = hashCredential(agentApiKey);
-    // 演示入口自愈：Agent 可能被“删除 Agent”软删除、凭证被清空，这里恢复启用与凭证，保证 demo 令牌可用
-    if (agent.credentialsHash !== hash || agent.status !== 'active') {
-      await tx.updatePrincipal(agent.id, agent.tenantId, { status: 'active', credentialsHash: hash });
-      agent.status = 'active';
-      agent.credentialsHash = hash;
-    }
-    if (human.status !== 'active') {
-      await tx.updatePrincipal(human.id, human.tenantId, { status: 'active' });
-      human.status = 'active';
+    let agentToken: string | null = null;
+    let agentApiKey: string | null = null;
+    let agentId: string | null = null;
+    if (agent && agent.status === 'active') {
+      const key = 'demo-agent-key-001';
+      const hash = hashCredential(key);
+      // 种子 Agent 的凭证哈希为空，首次签发时补齐；不改动启用状态，保证“删除后不复活”
+      if (agent.credentialsHash !== hash) {
+        await tx.updatePrincipal(agent.id, agent.tenantId, { credentialsHash: hash });
+      }
+      agentToken = issueToken(agent, 'api_key');
+      agentApiKey = key;
+      agentId = agent.id;
     }
     return {
       humanToken: issueToken(human, 'session'),
-      agentToken: issueToken(agent, 'api_key'),
+      agentToken,
       agentApiKey,
       humanId: human.id,
-      agentId: agent.id,
+      agentId,
     };
   });
 }
